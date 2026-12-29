@@ -19,6 +19,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -64,13 +65,15 @@ def summarize(rows: list[dict]) -> dict:
 
 
 async def run_task(new_agent, task: dict) -> dict:
-    row = {**task, "tool_calls": [], "rounds": None, "answer": "", "error": None}
+    row = {**task, "tool_calls": [], "rounds": None, "seconds": None, "answer": "", "error": None}
+    started = time.perf_counter()
     try:
         result = await new_agent().ask(task["question"])  # a fresh conversation every time
     except (AgentError, LLMError) as exc:
         row["error"] = str(exc)
         return {**row, "tools_correct": False, "answer_auto": False, "manual_verdict": None}
     row["answer"], row["rounds"] = result.answer, result.rounds
+    row["seconds"] = round(time.perf_counter() - started, 1)
     row["tool_calls"] = [
         {"name": e.name, "arguments": e.arguments, "is_error": e.is_error, "output_start": e.output[:300]}
         for e in result.executions
@@ -91,16 +94,17 @@ def save(path: Path, report: dict) -> None:
     path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-async def run(resume: Path | None, delay: float) -> Path:
+async def run(resume: Path | None, parallel: int) -> Path:
     settings = config.load_agent_settings()
     started = datetime.now(UTC)
-    earlier = {}
+    earlier, first_run = {}, {}
     if resume:
-        rows = json.loads(resume.read_text(encoding="utf-8"))["results"]
-        earlier = {row["id"]: row for row in rows if not row["error"]}
+        first_run = json.loads(resume.read_text(encoding="utf-8"))
+        earlier = {row["id"]: row for row in first_run["results"] if not row["error"]}
     path = resume or RESULTS_DIR / f"{started:%Y-%m-%d_%H%M%S}.json"
     report = {
-        "started_at": started.isoformat(timespec="seconds"),
+        "started_at": first_run.get("started_at", started.isoformat(timespec="seconds")),
+        "resumed_at": first_run.get("resumed_at", []) + [started.isoformat(timespec="seconds")] * bool(resume),
         "model": settings.model,
         "max_rounds": settings.max_rounds,
         "commit": git_commit(),
@@ -108,17 +112,20 @@ async def run(resume: Path | None, delay: float) -> Path:
         "summary": {},
         "results": [],
     }
+    tasks = load_tasks()
+    done = dict(earlier)
+    slots = asyncio.Semaphore(parallel)
+
+    async def run_one(task: dict) -> None:
+        async with slots:
+            done[task["id"]] = row = await run_task(new_agent, task)
+        # Saved after every answer, so an interrupted run keeps what it has.
+        report["results"] = [done[t["id"]] for t in tasks if t["id"] in done]
+        save(path, report)
+        print_row(len(done), len(tasks), row)
+
     async with open_agent(settings) as (new_agent, _, _):
-        for number, task in enumerate(tasks := load_tasks(), start=1):
-            if task["id"] in earlier:
-                row = earlier[task["id"]]
-            else:
-                if number > 1:
-                    await asyncio.sleep(delay)  # stay under the per-minute request limit
-                row = await run_task(new_agent, task)
-            report["results"].append(row)
-            print_row(number, len(tasks), row)
-    save(path, report)
+        await asyncio.gather(*(run_one(task) for task in tasks if task["id"] not in earlier))
     return path
 
 
@@ -126,7 +133,7 @@ def print_row(number: int, total: int, row: dict) -> None:
     mark = {True: "ok", False: "WRONG"}
     used = ", ".join(call["name"] for call in row["tool_calls"]) or "none"
     print(f"{number:>2}/{total} {row['id']:<12} tools {mark[row['tools_correct']]:<6}"
-          f"answer {mark[answer_correct(row)]:<6} used: {used}" + (f"  ERROR: {row['error']}" if row["error"] else ""))
+          f"answer {mark[answer_correct(row)]:<6} used: {used}" + (f"  ERROR: {row['error']}" if row["error"] else ""), flush=True)
 
 
 def print_summary(path: Path) -> None:
@@ -149,11 +156,11 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resume", type=Path, metavar="FILE")
     mode.add_argument("--report", type=Path, metavar="FILE")
-    parser.add_argument("--delay", type=float, default=4.0, help="seconds between questions (default 4)")
+    parser.add_argument("--parallel", type=int, choices=range(1, 6), default=3, help="questions at once (default 3)")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
-        path = args.report or asyncio.run(run(args.resume, args.delay))
+        path = args.report or asyncio.run(run(args.resume, args.parallel))
     except config.ConfigError as exc:
         print(f"Setup needed: {exc}", file=sys.stderr)
         return 2

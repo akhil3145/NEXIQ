@@ -3,11 +3,14 @@
 The LLM is scripted; its tool calls go through the real MCP client and server.
 """
 
+import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 
+import anyio
 import httpx2
 import pytest
 from google import genai
@@ -18,7 +21,7 @@ from mcp.server import MCPServer
 import config
 from agent import Agent, AgentError, ToolStarted, discover_tools, server_parameters
 from conftest import raw_file
-from llm import GeminiConversation, LLMError, ModelTurn, ToolCall, ToolOutput, ToolSpec
+from llm import GeminiConversation, LLMError, ModelTurn, ToolCall, ToolOutput, ToolSpec, gemini_client
 
 
 class ScriptedLLM:
@@ -315,6 +318,57 @@ async def test_gemini_failures_become_clear_messages(response, expected):
         await conversation.send("Hi")
     assert "test-key-123" not in str(caught.value)
     assert conversation.checkpoint() == 0
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (httpx2.ReadTimeout("slow"), "did not answer within 180 seconds"),
+        (ValueError("unexpected"), "request failed"),
+    ],
+)
+async def test_gemini_timeouts_and_bugs_do_not_blame_the_connection(failure, expected):
+    conversation, _ = gemini(failure)
+    with pytest.raises(LLMError, match=expected) as caught:
+        await conversation.send("Hi")
+    assert "internet" not in str(caught.value)
+
+
+async def test_gemini_rate_limit_with_a_long_wait_does_not_hang(monkeypatch):
+    """The SDK sleeps as long as `retry-after` asks, so the time limit must cover that too."""
+    monkeypatch.setattr("llm.REQUEST_TIMEOUT_SECONDS", 0.5)
+    transport = httpx2.MockTransport(
+        lambda request: httpx2.Response(429, json={"error": {}}, headers={"retry-after": "3600"})
+    )
+    options = types.HttpOptions(httpx_async_client=httpx2.AsyncClient(transport=transport))
+    client = genai.Client(api_key="test-key-123", http_options=options)
+    conversation = GeminiConversation(client, "test-model", "Be brief.", [TOOL])
+    with anyio.fail_after(5), pytest.raises(LLMError, match="rate limit"):
+        await conversation.send("Hi")
+    assert conversation.checkpoint() == 0
+
+
+async def test_gemini_client_retries_outages_but_not_rate_limits(monkeypatch):
+    """A used-up daily quota asks for a wait of many hours, so it is reported at once."""
+    replies = ["503 Service Unavailable", "429 Too Many Requests", "200 OK"]
+    served = []
+
+    async def serve(reader, writer):
+        head = await reader.readuntil(b"\r\n\r\n")
+        length = re.search(rb"content-length: (\d+)", head, re.IGNORECASE)
+        await reader.readexactly(int(length[1]))
+        served.append(replies[len(served)])
+        writer.write(f"HTTP/1.1 {served[-1]}\r\nretry-after-ms: 1\r\nconnection: close\r\n"
+                     "content-type: application/json\r\ncontent-length: 2\r\n\r\n{}".encode())
+        writer.close()
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{port}")
+        conversation = GeminiConversation(gemini_client("test-key-123"), "test-model", "Be brief.", [TOOL])
+        with pytest.raises(LLMError, match="rate limit"):
+            await conversation.send("Hi")
+    assert served == ["503 Service Unavailable", "429 Too Many Requests"]
 
 
 # --- Settings and command line ----------------------------------------------

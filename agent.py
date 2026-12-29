@@ -19,12 +19,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import anyio
-from google import genai
 from mcp import Client, MCPError, StdioServerParameters
 from mcp.types import CONNECTION_CLOSED, TextContent
 
 import config
-from llm import Conversation, GeminiConversation, LLMError, ToolCall, ToolOutput, ToolSpec
+from llm import Conversation, GeminiConversation, LLMError, ToolCall, ToolOutput, ToolSpec, gemini_client
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +197,7 @@ async def open_agent(
         system = SYSTEM_INSTRUCTION
         if mcp_client.instructions:
             system += f"\n\nAbout the tools: {mcp_client.instructions}"
-        gemini = genai.Client(api_key=settings.api_key)
+        gemini = gemini_client(settings.api_key)
         try:
             yield (
                 lambda: Agent(

@@ -4,15 +4,19 @@ To add another provider, write a class with the methods of `Conversation` and
 build it in `agent.py`. The MCP server and the agent loop do not change.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+import httpx2
 from google import genai
+from google.genai import types
 
 logger = logging.getLogger(__name__)
 
-REQUEST_TIMEOUT_SECONDS = 90.0
+# Generous, because measured waits on the free tier went from 4 to 55 seconds.
+REQUEST_TIMEOUT_SECONDS = 180.0
 
 
 class LLMError(Exception):
@@ -61,6 +65,16 @@ class Conversation(Protocol):
         ...
 
 
+def gemini_client(api_key: str) -> genai.Client:
+    """A client that retries short outages but reports a rate limit at once.
+
+    By default the SDK also retries HTTP 429 and waits as long as Google asks. For a
+    used-up daily quota that is many hours.
+    """
+    retries = types.HttpRetryOptions(http_status_codes=[408, 500, 502, 503, 504])
+    return genai.Client(api_key=api_key, http_options=types.HttpOptions(retry_options=retries))
+
+
 class GeminiConversation:
     """A Gemini conversation through the Interactions API.
 
@@ -94,15 +108,18 @@ class GeminiConversation:
     async def send(self, message: str | list[ToolOutput]) -> ModelTurn:
         pending = self._to_steps(message)
         try:
-            interaction = await self._client.aio.interactions.create(
-                model=self._model,
-                store=False,
-                system_instruction=self._system_instruction,
-                tools=self._tools,
-                generation_config={"thinking_summaries": "auto"},
-                input=self._history + pending,
-                timeout=REQUEST_TIMEOUT_SECONDS,
-            )
+            # The SDK's own limit does not cover its waits between retries, and after a
+            # rate-limit response it waits as long as Google asks, with no maximum.
+            async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+                interaction = await self._client.aio.interactions.create(
+                    model=self._model,
+                    store=False,
+                    system_instruction=self._system_instruction,
+                    tools=self._tools,
+                    generation_config={"thinking_summaries": "auto"},
+                    input=self._history + pending,
+                    timeout=REQUEST_TIMEOUT_SECONDS,
+                )
         except Exception as exc:  # the SDK's error classes are in a private module
             raise _to_llm_error(exc, self._model) from exc
 
@@ -151,16 +168,29 @@ def _to_llm_error(exc: Exception, model: str) -> LLMError:
     status = getattr(exc, "status_code", None)
     logger.debug("Gemini request failed (status %s): %r", status, exc)
     if status in (401, 403) or "API_KEY_INVALID" in str(exc):
-        return LLMError("Gemini rejected the API key. Check GEMINI_API_KEY in your .env file.")
+        return LLMError(
+            "Gemini rejected the API key. Check GEMINI_API_KEY in your .env file. "
+            "A new key can take about a minute to start working."
+        )
     if status == 404:
         return LLMError(f"Gemini does not offer the model '{model}'. Check GEMINI_MODEL in .env.")
     if status == 429:
         return LLMError(
-            "Gemini's rate limit or quota is used up. Wait a minute and try again. Your limits: "
-            "https://aistudio.google.com/rate-limit"
+            "Gemini's rate limit or quota is used up. A per-minute limit clears within a minute, a "
+            "daily one at midnight Pacific time. Your limits: https://aistudio.google.com/rate-limit"
         )
     if status is not None and status >= 500:
         return LLMError(f"Gemini is temporarily unavailable (HTTP {status}). Try again later.")
     if status is not None:
         return LLMError(f"Gemini refused the request (HTTP {status}). Run with --verbose for details.")
-    return LLMError("Could not get a response from Gemini. Check your internet connection.")
+    # One level only: the SDK can raise exceptions whose chain loops back on itself.
+    cause = exc.__cause__ or exc.__context__
+    if isinstance(exc, TimeoutError) or isinstance(cause, httpx2.TimeoutException):
+        return LLMError(
+            f"Gemini did not answer within {REQUEST_TIMEOUT_SECONDS:.0f} seconds. It may be busy, or "
+            "your rate limit may be used up. Try again later. Your limits: "
+            "https://aistudio.google.com/rate-limit"
+        )
+    if isinstance(cause, httpx2.TransportError):
+        return LLMError("Could not reach Gemini. Check your internet connection.")
+    return LLMError(f"The Gemini request failed ({type(exc).__name__}). Run with --verbose for details.")
