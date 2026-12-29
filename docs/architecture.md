@@ -48,7 +48,7 @@ sequenceDiagram
 | `agent.py` | The MCP client, the loop, the terminal | Which tools exist, Gemini's formats |
 | `llm.py` | Gemini | MCP |
 
-`agent.py` talks to the LLM through a small interface, `Conversation`: `send`, `checkpoint`, `rollback`. Another provider needs one class with these methods, and one changed line in `open_agent()`. The tests use the same interface to script the LLM.
+`agent.py` talks to the LLM through a small interface, `Conversation`: `send`, `checkpoint`, `rollback`. Another provider needs one class with these methods, created in `open_agent()`. The tests use the same interface to script the LLM.
 
 ## Errors
 

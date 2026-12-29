@@ -34,7 +34,7 @@ Checked on 29 December 2026. Versions are the ones installed and tested.
 - **GitHub answers 404 for both a missing file and a missing repository.** A second request tells them apart.
 - **Renamed repositories return a 301 to `api.github.com/repositories/<id>/...`.** Redirects are therefore followed, but only inside that host.
 - **A folder returns JSON even when raw content is requested.** The content type shows the difference.
-- **The Gemini SDK retries 408, 409, 429 and 5xx responses itself,** so the agent adds no retries of its own.
+- **The Gemini SDK retries 408, 409, 429 and 5xx responses itself,** so the agent adds none of its own. It only turns the retry for 429 off, for the reason below.
 - **Gemini's error classes are in a private module of the SDK.** The adapter reads the status code instead of importing them.
 - **The Store build of Claude Desktop keeps its config in `%LOCALAPPDATA%\Claude-Data`,** not in the documented folder. The app's own `README.txt` there confirms that the folder holds its settings. Official pages do not mention it.
 - **Gemini's response time varied a lot.** Six identical small requests on the free tier took 4 to 55 seconds, while the network itself answered in under a second. The first live run failed at the original 90-second limit, so the limit is now 180 seconds, and a timeout has its own message instead of blaming the internet connection.
