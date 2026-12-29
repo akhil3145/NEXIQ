@@ -1,0 +1,113 @@
+{
+  "started_at": "2026-12-29T09:40:24+00:00",
+  "model": "gemini-helium",
+  "max_rounds": 6,
+  "commit": "5ae8bc1-dirty",
+  "versions": {
+    "mcp": "2.4.1",
+    "google-genai": "3.12.0",
+    "httpx2": "2.18.4"
+  },
+  "summary": {
+    "questions": 3,
+    "tool_selection_correct": 3,
+    "answers_correct_automatic": 3,
+    "answers_correct_final": 3,
+    "manually_reviewed": 3,
+    "technical_errors": 0
+  },
+  "results": [
+    {
+      "id": "notes-1",
+      "category": "notes",
+      "question": "According to my notes, what chunk size and overlap do I use for RAG?",
+      "should_use_tool": true,
+      "expected_tools": [
+        "search_notes"
+      ],
+      "answer_must_match": [
+        "\\b400\\b",
+        "\\b60\\b"
+      ],
+      "criteria": "Says 400 tokens with an overlap of 60 tokens.",
+      "tool_calls": [
+        {
+          "name": "search_notes",
+          "arguments": {
+            "query": "RAG chunk size overlap"
+          },
+          "is_error": false,
+          "output_start": "{\"query\":\"RAG chunk size overlap\",\"total_matches\":6,\"matches\":[{\"filename\":\"rag.md\",\"heading\":\"Chunking settings\",\"snippet\":\"My default chunk size is 400 tokens with an overlap of 60 tokens. Smaller chunks are more precise but lose context. Split at headings first, then paragraphs, and only then by "
+        }
+      ],
+      "rounds": 2,
+      "seconds": 72.7,
+      "answer": "According to `rag.md` (under **Chunking settings**), your default RAG settings are:\n\n- **Chunk size:** 400 tokens\n- **Overlap:** 60 tokens\n\nYou also note to split at headings first, then paragraphs, and only then by length.",
+      "error": null,
+      "tools_correct": true,
+      "answer_auto": true,
+      "manual_verdict": true
+    },
+    {
+      "id": "notes-2",
+      "category": "notes",
+      "question": "How many epochs of patience do my notes give for early stopping?",
+      "should_use_tool": true,
+      "expected_tools": [
+        "search_notes"
+      ],
+      "answer_must_match": [
+        "\\b(5|five)\\b"
+      ],
+      "criteria": "Says 5 epochs.",
+      "tool_calls": [
+        {
+          "name": "search_notes",
+          "arguments": {
+            "query": "early stopping patience epochs"
+          },
+          "is_error": false,
+          "output_start": "{\"query\":\"early stopping patience epochs\",\"total_matches\":1,\"matches\":[{\"filename\":\"machine-learning.md\",\"heading\":\"Overfitting\",\"snippet\":\"Training loss keeps falling while validation loss rises. Things to try, in this order: more data, stronger regularization, a smaller model, early stopping with "
+        }
+      ],
+      "rounds": 2,
+      "seconds": 73.6,
+      "answer": "Your notes give a patience of **5 epochs** for early stopping (from `machine-learning.md`, under \"Overfitting\").",
+      "error": null,
+      "tools_correct": true,
+      "answer_auto": true,
+      "manual_verdict": true
+    },
+    {
+      "id": "notes-3",
+      "category": "notes",
+      "question": "Which temperature do I use for extraction and which for brainstorming? Check my notes.",
+      "should_use_tool": true,
+      "expected_tools": [
+        "search_notes"
+      ],
+      "answer_must_match": [
+        "0\\.2",
+        "0\\.8"
+      ],
+      "criteria": "Says 0.2 for extraction and 0.8 for brainstorming, not the other way round.",
+      "tool_calls": [
+        {
+          "name": "search_notes",
+          "arguments": {
+            "query": "temperature extraction brainstorming"
+          },
+          "is_error": false,
+          "output_start": "{\"query\":\"temperature extraction brainstorming\",\"total_matches\":1,\"matches\":[{\"filename\":\"llms.md\",\"heading\":\"Temperature\",\"snippet\":\"Temperature controls how random sampling is. I use 0.2 for extraction and factual answers, and 0.8 for brainstorming.\",\"matched_terms\":[\"brainstorming\",\"extraction\",\""
+        }
+      ],
+      "rounds": 2,
+      "seconds": 8.7,
+      "answer": "According to your note `llms.md` (under *Temperature*):\n\n- **Extraction** (and factual answers): **0.2**\n- **Brainstorming**: **0.8**",
+      "error": null,
+      "tools_correct": true,
+      "answer_auto": true,
+      "manual_verdict": true
+    }
+  ]
+}
