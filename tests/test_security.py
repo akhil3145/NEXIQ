@@ -1,7 +1,7 @@
 """Each security claim in the README has a test here that tries to break it."""
 
 import asyncio
-import os
+import subprocess
 import sys
 
 import httpx2
@@ -238,9 +238,13 @@ async def test_server_process_never_receives_the_api_key(monkeypatch, tmp_path):
     assert "test-key-123" not in str(environment)
 
 
-def test_importing_the_server_does_not_read_dotenv():
-    assert "GEMINI_API_KEY" not in config.__dict__
-    assert "load_dotenv" not in config.__dict__
+def test_importing_the_server_does_not_load_dotenv():
+    """The key could also leak in through the .env file, so the server must never read it."""
+    code = "import server, sys; print('dotenv' in sys.modules)"
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=config.PROJECT_ROOT, capture_output=True, text=True, timeout=60
+    )
+    assert done.stdout.strip() == "False", done.stderr
 
 
 def test_settings_do_not_reveal_the_key(monkeypatch):
